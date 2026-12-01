@@ -67,6 +67,9 @@ class MemoryStore:
     def get_profile(self, uid: str) -> dict:
         return {**copy.deepcopy(PROFILE_DEFAULTS), **copy.deepcopy(self.profiles.get(uid, {}))}
 
+    def has_stored_profile(self, uid: str) -> bool:
+        return uid in self.profiles and bool(self.profiles[uid].get("account_type"))
+
     def save_profile(self, uid: str, data: dict) -> dict:
         self.profiles[uid] = {**self.profiles.get(uid, {}), **data}
         return self.get_profile(uid)
@@ -139,6 +142,13 @@ class FirestoreStore:
         saved = snap.to_dict() if snap.exists else {}
         return {**copy.deepcopy(PROFILE_DEFAULTS), **copy.deepcopy(saved)}
 
+    def has_stored_profile(self, uid: str) -> bool:
+        try:
+            snap = self.profiles.document(uid).get()
+            return snap.exists and bool((snap.to_dict() or {}).get("account_type"))
+        except Exception:
+            return False
+
     def save_profile(self, uid: str, data: dict) -> dict:
         self.profiles.document(uid).set(data, merge=True)
         return self.get_profile(uid)
@@ -168,5 +178,13 @@ _store = None
 def get_store():
     global _store
     if _store is None:
-        _store = MemoryStore() if os.getenv("INTERVIA_STORE", "firestore") == "memory" else FirestoreStore()
+        target = os.getenv("INTERVIA_STORE", "firestore").lower()
+        if target == "memory":
+            _store = MemoryStore()
+        elif target in ("postgres", "postgresql", "sql"):
+            from .postgres_store import PostgresStore
+
+            _store = PostgresStore()
+        else:
+            _store = FirestoreStore()
     return _store

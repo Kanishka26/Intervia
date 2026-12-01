@@ -36,7 +36,9 @@ def current_user(authorization: str | None = Header(default=None),
 
     # Check if the database stored profile has an explicit account_type saved
     has_stored = False
-    if hasattr(store, "profiles") and isinstance(store.profiles, dict):
+    if hasattr(store, "has_stored_profile"):
+        has_stored = store.has_stored_profile(uid)
+    elif hasattr(store, "profiles") and isinstance(store.profiles, dict):
         has_stored = uid in store.profiles and "account_type" in store.profiles[uid]
     elif hasattr(store, "profiles") and hasattr(store.profiles, "document"):
         # FirestoreStore: check if document actually exists

@@ -89,3 +89,37 @@ def test_rbac_require_employer_role(client, monkeypatch):
     monkeypatch.setattr(auth, "current_uid", lambda *args, **kwargs: "emp-uid-999")
     res_start = client.post("/api/sessions", json={"job_description": "Dev", "n_questions": 3}, headers={"Authorization": "Bearer fake-token"})
     assert res_start.status_code == 403
+
+
+def test_real_session_verify_pipeline_and_dossier(client):
+    from app import engine, store
+
+    s = store.get_store()
+    sess = engine.Session(
+        id="real-sess-verify-01",
+        uid="cand-real-01",
+        profile={"role": "Platform Engineer", "experience_level": "senior", "candidate_skills": ["Go", "Kubernetes"]},
+        plan=[engine.PlanItem(type="technical", topic="K8s", question="Explain Pod scheduling")],
+        current_question="Explain Pod scheduling",
+        turns=[{
+            "question": "Explain Pod scheduling",
+            "answer": "kube-scheduler filters and scores nodes.",
+            "evaluation": {"scores": {"relevance": 5, "technical_depth": 4, "clarity": 4, "completeness": 4}},
+        }],
+        status="complete",
+        report={"overall": 4.3, "strengths": ["Scheduling internals"], "weaknesses": [], "recommendations": []},
+    )
+    s.save(sess)
+
+    v = client.get("/api/public/verify/real-sess-verify-01")
+    assert v.status_code == 200
+    assert v.json()["experience_level"] == "senior"
+
+    p = client.get("/api/employer/pipeline")
+    assert p.status_code == 200
+    assert any(c["session_id"] == "real-sess-verify-01" and c["experience_level"] == "senior" for c in p.json()["candidates"])
+
+    d = client.get("/api/employer/candidates/real-sess-verify-01/dossier")
+    assert d.status_code == 200
+    assert d.json()["experience_level"] == "senior"
+
