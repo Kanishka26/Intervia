@@ -6,12 +6,15 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Code2,
   Copy,
   ExternalLink,
   Eye,
   Filter,
   Flame,
   Globe,
+  LayoutGrid,
+  List,
   MapPin,
   Navigation,
   Plus,
@@ -25,7 +28,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { getCandidateDossier, getEmployerPipeline, postEmployerJob } from "../api.js";
 
@@ -37,6 +40,13 @@ export default function Employer() {
   const [levelFilter, setLevelFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [directOnly, setDirectOnly] = useState(false);
+  const [selectedSkills, setSelectedSkills] = useState([]);
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const [skillQuery, setSkillQuery] = useState("");
+  const [viewMode, setViewMode] = useState(
+    () => localStorage.getItem("intervia_employer_view") || "cards"
+  );
+  const skillDropdownRef = useRef(null);
 
   // Dossier Modal
   const [selectedCandidate, setSelectedCandidate] = useState(null);
@@ -58,6 +68,44 @@ export default function Employer() {
   useEffect(() => {
     loadPipeline();
   }, [roleFilter, levelFilter]);
+
+  useEffect(() => {
+    function handleOutsideClick(e) {
+      if (skillDropdownRef.current && !skillDropdownRef.current.contains(e.target)) {
+        setSkillMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  function handleViewMode(mode) {
+    setViewMode(mode);
+    localStorage.setItem("intervia_employer_view", mode);
+  }
+
+  function isSkillSelected(skill) {
+    const target = String(skill).toLowerCase();
+    return selectedSkills.some((s) => s.toLowerCase() === target);
+  }
+
+  function toggleSkill(skill) {
+    const target = String(skill).toLowerCase();
+    setSelectedSkills((prev) =>
+      prev.some((s) => s.toLowerCase() === target)
+        ? prev.filter((s) => s.toLowerCase() !== target)
+        : [...prev, skill]
+    );
+  }
+
+  function clearAllFilters() {
+    setSearchQuery("");
+    setRoleFilter("");
+    setLevelFilter("");
+    setDirectOnly(false);
+    setSelectedSkills([]);
+    setSkillQuery("");
+  }
 
   async function loadPipeline() {
     setLoading(true);
@@ -116,8 +164,39 @@ export default function Employer() {
     }
   }
 
+  const allSkills = useMemo(() => {
+    const counts = new Map();
+    for (const c of pipeline?.candidates || []) {
+      for (const s of c.skills || []) {
+        const clean = String(s).trim();
+        if (!clean) continue;
+        counts.set(clean, (counts.get(clean) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([skill, count]) => ({ skill, count }));
+  }, [pipeline]);
+
+  const filteredDropdownSkills = useMemo(() => {
+    const q = skillQuery.trim().toLowerCase();
+    if (!q) return allSkills;
+    return allSkills.filter((item) => item.skill.toLowerCase().includes(q));
+  }, [allSkills, skillQuery]);
+
+  const hasActiveFilters = Boolean(
+    searchQuery || roleFilter || levelFilter || directOnly || selectedSkills.length > 0
+  );
+
   const candidates = (pipeline?.candidates || []).filter((c) => {
     if (directOnly && !c.is_direct_applicant) return false;
+    if (selectedSkills.length > 0) {
+      const candSkills = new Set((c.skills || []).map((s) => String(s).toLowerCase()));
+      const matchesAll = selectedSkills.every((reqSkill) =>
+        candSkills.has(reqSkill.toLowerCase())
+      );
+      if (!matchesAll) return false;
+    }
     if (!searchQuery) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -213,73 +292,265 @@ export default function Employer() {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-4 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
-          <div className="flex items-center gap-2 rounded-xl border border-line bg-paper/50 px-3 py-1.5 flex-1 max-w-sm">
-            <Search size={14} className="text-muted" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search candidate name, role, or skill..."
-              className="w-full bg-transparent text-xs text-ink placeholder:text-muted focus:outline-none"
-            />
+      <div className="space-y-3 rounded-2xl border border-line bg-surface p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
+            <div className="flex items-center gap-2 rounded-xl border border-line bg-paper/50 px-3 py-1.5 flex-1 min-w-[200px] max-w-sm">
+              <Search size={14} className="text-muted shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search candidate name, role, or skill..."
+                className="w-full bg-transparent text-xs text-ink placeholder:text-muted focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 rounded-xl border border-line bg-paper/50 px-3 py-1.5">
+              <Briefcase size={14} className="text-teal shrink-0" />
+              <select
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                className="bg-transparent text-xs font-semibold text-ink focus:outline-none cursor-pointer"
+              >
+                <option value="" className="bg-surface text-ink">All Engineering Roles</option>
+                <option value="Full-Stack" className="bg-surface text-ink">Full-Stack</option>
+                <option value="Backend" className="bg-surface text-ink">Backend Systems</option>
+                <option value="DevOps" className="bg-surface text-ink">DevOps & Cloud</option>
+                <option value="AI" className="bg-surface text-ink">AI / ML Engineer</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5 rounded-xl border border-line bg-paper/50 px-3 py-1.5">
+              <Filter size={14} className="text-teal shrink-0" />
+              <select
+                value={levelFilter}
+                onChange={(e) => setLevelFilter(e.target.value)}
+                className="bg-transparent text-xs font-semibold text-ink focus:outline-none cursor-pointer"
+              >
+                <option value="" className="bg-surface text-ink">All Experience Levels</option>
+                <option value="fresher" className="bg-surface text-ink">Entry / Fresher</option>
+                <option value="mid" className="bg-surface text-ink">Mid-Level</option>
+                <option value="senior" className="bg-surface text-ink">Senior / Lead</option>
+              </select>
+            </div>
+
+            {/* Multi-Skill Filter Dropdown */}
+            <div className="relative" ref={skillDropdownRef}>
+              <button
+                type="button"
+                onClick={() => setSkillMenuOpen((o) => !o)}
+                className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  selectedSkills.length > 0
+                    ? "border-teal/40 bg-teal/10 text-teal"
+                    : "border-line bg-paper/50 text-ink hover:bg-paper"
+                }`}
+              >
+                <Code2 size={14} className="text-teal shrink-0" />
+                <span>
+                  {selectedSkills.length > 0
+                    ? `Skills (${selectedSkills.length})`
+                    : "Filter Skills"}
+                </span>
+                <ChevronDown
+                  size={13}
+                  className={`transition-transform ${skillMenuOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+
+              {skillMenuOpen && (
+                <div className="absolute left-0 z-30 mt-2 w-64 rounded-2xl border border-line bg-surface p-3 shadow-xl space-y-2.5">
+                  <div className="flex items-center gap-2 rounded-xl border border-line bg-paper/60 px-2.5 py-1.5">
+                    <Search size={12} className="text-muted shrink-0" />
+                    <input
+                      type="text"
+                      value={skillQuery}
+                      onChange={(e) => setSkillQuery(e.target.value)}
+                      placeholder="Type a skill (e.g. Python)..."
+                      className="w-full bg-transparent text-xs text-ink placeholder:text-muted focus:outline-none"
+                      autoFocus
+                    />
+                    {skillQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSkillQuery("")}
+                        className="text-muted hover:text-ink"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
+                    {filteredDropdownSkills.length === 0 ? (
+                      <div className="py-4 text-center text-[11px] text-muted">
+                        No matching skills found
+                      </div>
+                    ) : (
+                      filteredDropdownSkills.map(({ skill, count }) => {
+                        const active = isSkillSelected(skill);
+                        return (
+                          <button
+                            key={skill}
+                            type="button"
+                            onClick={() => toggleSkill(skill)}
+                            className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors ${
+                              active
+                                ? "bg-teal/15 text-teal font-semibold"
+                                : "text-ink hover:bg-paper"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              <span
+                                className={`flex h-4 w-4 items-center justify-center rounded border ${
+                                  active
+                                    ? "border-teal bg-teal text-white"
+                                    : "border-line bg-paper"
+                                }`}
+                              >
+                                {active && <Check size={11} />}
+                              </span>
+                              <span className="truncate">{skill}</span>
+                            </span>
+                            <span className="ml-2 rounded-md bg-paper px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                              {count}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {selectedSkills.length > 0 && (
+                    <div className="flex items-center justify-between border-t border-line pt-2 text-[11px]">
+                      <span className="text-muted">Matches all selected</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSkills([])}
+                        className="font-semibold text-teal hover:underline"
+                      >
+                        Clear skills
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <label className="flex items-center gap-1.5 cursor-pointer rounded-xl border border-line bg-paper/50 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-paper select-none transition-colors">
+              <input
+                type="checkbox"
+                checked={directOnly}
+                onChange={(e) => setDirectOnly(e.target.checked)}
+                className="rounded text-teal focus:ring-teal"
+              />
+              <span className="flex items-center gap-1">
+                <Briefcase size={12} className="text-teal" />
+                Direct Applicants
+              </span>
+            </label>
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-xl border border-line bg-paper/50 px-3 py-1.5">
-            <Briefcase size={14} className="text-teal" />
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-ink focus:outline-none cursor-pointer"
+          <div className="flex items-center gap-2.5">
+            {/* Card / List View Toggle */}
+            <div
+              className="inline-flex items-center rounded-xl border border-line bg-paper/50 p-0.5"
+              role="group"
+              aria-label="Candidate view layout"
             >
-              <option value="" className="bg-surface text-ink">All Engineering Roles</option>
-              <option value="Full-Stack" className="bg-surface text-ink">Full-Stack</option>
-              <option value="Backend" className="bg-surface text-ink">Backend Systems</option>
-              <option value="DevOps" className="bg-surface text-ink">DevOps & Cloud</option>
-              <option value="AI" className="bg-surface text-ink">AI / ML Engineer</option>
-            </select>
-          </div>
+              <button
+                type="button"
+                onClick={() => handleViewMode("cards")}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  viewMode === "cards"
+                    ? "bg-teal text-white shadow-xs"
+                    : "text-muted hover:text-ink"
+                }`}
+                title="Card Layout"
+              >
+                <LayoutGrid size={13} />
+                <span>Cards</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleViewMode("list")}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  viewMode === "list"
+                    ? "bg-teal text-white shadow-xs"
+                    : "text-muted hover:text-ink"
+                }`}
+                title="List Layout"
+              >
+                <List size={13} />
+                <span>List</span>
+              </button>
+            </div>
 
-          <div className="flex items-center gap-1.5 rounded-xl border border-line bg-paper/50 px-3 py-1.5">
-            <Filter size={14} className="text-teal" />
-            <select
-              value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-ink focus:outline-none cursor-pointer"
+            <button
+              type="button"
+              onClick={loadPipeline}
+              className="flex items-center gap-1 rounded-xl border border-line bg-paper/50 px-3 py-1.5 text-xs font-semibold text-muted hover:text-teal transition-colors"
             >
-              <option value="" className="bg-surface text-ink">All Experience Levels</option>
-              <option value="fresher" className="bg-surface text-ink">Entry / Fresher</option>
-              <option value="mid" className="bg-surface text-ink">Mid-Level</option>
-              <option value="senior" className="bg-surface text-ink">Senior / Lead</option>
-            </select>
+              <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
+              <span>Refresh</span>
+            </button>
           </div>
-
-          <label className="flex items-center gap-1.5 cursor-pointer rounded-xl border border-line bg-paper/50 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-paper select-none transition-colors">
-            <input
-              type="checkbox"
-              checked={directOnly}
-              onChange={(e) => setDirectOnly(e.target.checked)}
-              className="rounded text-teal focus:ring-teal"
-            />
-            <span className="flex items-center gap-1">
-              <Briefcase size={12} className="text-teal" />
-              Direct Requisition Applicants
-            </span>
-          </label>
         </div>
 
-        <button
-          type="button"
-          onClick={loadPipeline}
-          className="flex items-center gap-1 text-xs font-semibold text-muted hover:text-teal transition-colors"
-        >
-          <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
-          <span>Refresh</span>
-        </button>
+        {/* Active Skill Pills & Pipeline Count */}
+        {(selectedSkills.length > 0 || hasActiveFilters || candidates.length > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-muted mr-1">
+                {selectedSkills.length > 0 ? "Active skills:" : "Popular skills:"}
+              </span>
+              {selectedSkills.map((skill) => (
+                <button
+                  key={`sel-${skill}`}
+                  type="button"
+                  onClick={() => toggleSkill(skill)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-teal px-2.5 py-0.5 text-[11px] font-semibold text-white shadow-xs hover:bg-teal-dark transition-colors"
+                >
+                  <span>{skill}</span>
+                  <X size={11} />
+                </button>
+              ))}
+              {allSkills
+                .filter((item) => !isSkillSelected(item.skill))
+                .slice(0, 6)
+                .map(({ skill }) => (
+                  <button
+                    key={`quick-${skill}`}
+                    type="button"
+                    onClick={() => toggleSkill(skill)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-line bg-paper/60 px-2 py-0.5 text-[11px] font-medium text-ink hover:border-teal/40 hover:text-teal transition-colors"
+                  >
+                    <span>+ {skill}</span>
+                  </button>
+                ))}
+            </div>
+
+            <div className="flex items-center gap-3 text-[11px] text-muted">
+              <span>
+                Showing <strong className="text-ink">{candidates.length}</strong> of{" "}
+                <strong className="text-ink">{(pipeline?.candidates || []).length}</strong>{" "}
+                candidates
+              </span>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="font-semibold text-teal hover:underline"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Candidate Pipeline Grid */}
+      {/* Candidate Pipeline Grid or List */}
       {loading && !pipeline ? (
         <div className="py-20 text-center text-muted">
           <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-3 border-teal border-t-transparent" />
@@ -289,7 +560,150 @@ export default function Employer() {
         <div className="rounded-3xl border border-line bg-surface p-12 text-center text-muted">
           <Users size={32} className="mx-auto mb-3 text-muted" />
           <p className="font-semibold text-ink">No candidates match your current filter criteria.</p>
-          <p className="text-xs mt-1">Try clearing the role or seniority filter.</p>
+          <p className="text-xs mt-1">Try clearing a skill, role, or seniority filter.</p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-line bg-paper px-4 py-2 text-xs font-semibold text-ink hover:border-teal/40 hover:text-teal transition-colors"
+            >
+              <X size={13} />
+              <span>Reset All Filters</span>
+            </button>
+          )}
+        </div>
+      ) : viewMode === "list" ? (
+        <div className="rounded-3xl border border-line bg-surface shadow-xs overflow-hidden">
+          {/* Desktop List Header */}
+          <div className="hidden lg:grid lg:grid-cols-12 gap-4 border-b border-line bg-paper/50 px-5 py-3 text-[11px] font-bold uppercase tracking-wider text-muted">
+            <div className="col-span-3">Candidate</div>
+            <div className="col-span-2">Role & Level</div>
+            <div className="col-span-3">Evaluated Skills</div>
+            <div className="col-span-2">Location & Score</div>
+            <div className="col-span-2 text-right">Actions</div>
+          </div>
+
+          <div className="divide-y divide-line/60">
+            {candidates.map((c) => {
+              const isTop = c.overall_score >= 4.5;
+              return (
+                <div
+                  key={c.session_id}
+                  className="group grid grid-cols-1 lg:grid-cols-12 items-center gap-3 lg:gap-4 px-5 py-4 hover:bg-paper/40 transition-colors"
+                >
+                  {/* Candidate Identity */}
+                  <div className="lg:col-span-3 flex items-center gap-3 min-w-0">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal/10 font-bold text-teal text-sm">
+                      {c.name.charAt(0)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <h3 className="font-display font-bold text-ink text-sm truncate group-hover:text-teal transition-colors">
+                          {c.name}
+                        </h3>
+                        {c.is_direct_applicant && (
+                          <span className="rounded-md bg-teal/15 border border-teal/30 px-1.5 py-0.5 text-[10px] font-bold text-teal">
+                            Direct
+                          </span>
+                        )}
+                      </div>
+                      {c.target_company ? (
+                        <div className="text-[11px] text-muted truncate">
+                          Opening: <span className="font-medium text-ink">{c.target_company}</span>
+                        </div>
+                      ) : c.strengths?.[0] ? (
+                        <div className="text-[11px] text-muted truncate">{c.strengths[0]}</div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {/* Role & Seniority */}
+                  <div className="lg:col-span-2 min-w-0">
+                    <div className="text-xs font-semibold text-ink truncate">{c.target_role}</div>
+                    <div className="text-[11px] capitalize font-semibold text-teal">
+                      {c.experience_level}
+                    </div>
+                  </div>
+
+                  {/* Clickable Skills */}
+                  <div className="lg:col-span-3 flex flex-wrap gap-1.5">
+                    {(c.skills || []).slice(0, 4).map((s, idx) => {
+                      const active = isSkillSelected(s);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => toggleSkill(s)}
+                          title={active ? `Remove ${s} filter` : `Filter by ${s}`}
+                          className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                            active
+                              ? "border-teal bg-teal/15 text-teal font-semibold"
+                              : "border-line bg-paper text-ink hover:border-teal/40 hover:text-teal"
+                          }`}
+                        >
+                          {s}
+                        </button>
+                      );
+                    })}
+                    {(c.skills || []).length > 4 && (
+                      <span className="text-[10px] text-muted self-center">
+                        +{c.skills.length - 4}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Location & Score */}
+                  <div className="lg:col-span-2 flex flex-wrap lg:flex-col items-center lg:items-start justify-between gap-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-black font-display ${
+                          isTop ? "bg-teal/10 text-teal" : "bg-amber-500/10 text-amber-600"
+                        }`}
+                      >
+                        <Zap size={11} />
+                        <span>{c.overall_score} / 5.0</span>
+                      </span>
+                      {c.anchored && (
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold"
+                          title="On-Chain Verified"
+                        >
+                          <ShieldCheck size={12} />
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 text-[11px] text-muted">
+                      <MapPin size={11} className="text-teal shrink-0" />
+                      <span>
+                        {c.city}
+                        {c.distance_km != null ? ` · ${c.distance_km} km` : ""}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Actions */}
+                  <div className="lg:col-span-2 flex items-center lg:justify-end gap-2">
+                    <Link
+                      to={`/verify/${c.session_id}`}
+                      className="inline-flex items-center gap-1 rounded-xl border border-line bg-paper/50 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-teal hover:border-teal/30 transition-colors"
+                    >
+                      <ShieldCheck size={13} />
+                      <span>Verify</span>
+                    </Link>
+
+                    <button
+                      type="button"
+                      onClick={() => openDossier(c)}
+                      className="flex items-center gap-1.5 rounded-xl bg-teal px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-teal-dark transition-all"
+                    >
+                      <Eye size={13} />
+                      <span>Dossier</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
@@ -349,16 +763,26 @@ export default function Employer() {
                   </div>
                 ) : null}
 
-                {/* Evaluated Skills */}
+                {/* Evaluated Skills (clickable to filter) */}
                 <div className="flex flex-wrap gap-1.5">
-                  {(c.skills || []).slice(0, 5).map((s, idx) => (
-                    <span
-                      key={idx}
-                      className="rounded-md bg-paper border border-line px-2 py-0.5 text-[11px] font-medium text-ink"
-                    >
-                      {s}
-                    </span>
-                  ))}
+                  {(c.skills || []).slice(0, 5).map((s, idx) => {
+                    const active = isSkillSelected(s);
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => toggleSkill(s)}
+                        title={active ? `Remove ${s} filter` : `Filter by ${s}`}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          active
+                            ? "border-teal bg-teal/15 text-teal font-semibold"
+                            : "border-line bg-paper text-ink hover:border-teal/40 hover:text-teal"
+                        }`}
+                      >
+                        {s}
+                      </button>
+                    );
+                  })}
                   {(c.skills || []).length > 5 && (
                     <span className="text-[10px] text-muted self-center">
                       +{c.skills.length - 5}

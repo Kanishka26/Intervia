@@ -29,6 +29,8 @@ export default function TalentDensityMap({
   heatmapPoints = [],
   densityMetrics = null,
   domainMeta = null,
+  selectedSkills = [],
+  onClearSkills = null,
   onSelectHub = null,
   onPostJobInHub = null,
 }) {
@@ -169,8 +171,15 @@ export default function TalentDensityMap({
       const marker = L.marker([hub.lat, hub.lng], { icon });
 
       // Rich interactive popup with corridor stats and 1-click Post Job button
+      const activeSet = new Set((selectedSkills || []).map((sk) => String(sk).toLowerCase()));
       const skillsHtml = (hub.top_skills || [])
-        .map((s) => `<span style="background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 1px 6px; font-size: 10px; color: #334155; margin-right: 4px; display: inline-block;">${esc(s)}</span>`)
+        .map((s) => {
+          const matched = activeSet.has(String(s).toLowerCase());
+          const style = matched
+            ? "background: #ccfbf1; border: 1px solid #0d9488; color: #0f766e; font-weight: 700;"
+            : "background: #f1f5f9; border: 1px solid #cbd5e1; color: #334155;";
+          return `<span style="${style} border-radius: 4px; padding: 1px 6px; font-size: 10px; margin-right: 4px; margin-bottom: 3px; display: inline-block;">${esc(s)}</span>`;
+        })
         .join("");
 
       const popupContent = document.createElement("div");
@@ -237,7 +246,7 @@ export default function TalentDensityMap({
 
       marker.addTo(group);
     });
-  }, [showClusters, subHubs, cityMeta]);
+  }, [showClusters, subHubs, cityMeta, selectedSkills]);
 
   // Render Leaflet.heat 2D Kernel Density Layer
   useEffect(() => {
@@ -285,6 +294,11 @@ export default function TalentDensityMap({
           <span className="rounded-full bg-teal/10 px-2 py-0.5 text-[10px] font-bold text-teal">
             {densityMetrics?.total_in_radius?.toLocaleString() || 0} in Catchment
           </span>
+          {selectedSkills?.length > 0 && (
+            <span className="rounded-full bg-indigo-500/15 border border-indigo-500/30 px-2 py-0.5 text-[10px] font-bold text-indigo-400">
+              Skills: {selectedSkills.join(", ")}
+            </span>
+          )}
         </div>
 
         {/* GIS Layer Toggles */}
@@ -336,7 +350,32 @@ export default function TalentDensityMap({
       </div>
 
       {/* Leaflet Map DOM Container */}
-      <div ref={containerRef} className="h-[460px] w-full bg-[#0b0f19]" />
+      <div className="relative">
+        <div ref={containerRef} className="h-[460px] w-full bg-[#0b0f19]" />
+
+        {selectedSkills?.length > 0 && subHubs.length === 0 && (
+          <div className="absolute inset-0 z-[450] flex items-center justify-center bg-black/55 backdrop-blur-xs p-6">
+            <div className="max-w-sm rounded-2xl border border-line bg-surface p-5 text-center shadow-2xl space-y-3">
+              <p className="font-display text-sm font-bold text-ink">
+                No mapped talent clusters match all selected skills
+              </p>
+              <p className="text-xs text-muted">
+                No hubs in {cityMeta?.name || "this area"} match{" "}
+                <strong className="text-ink">{selectedSkills.join(" + ")}</strong> under the current domain.
+              </p>
+              {onClearSkills && (
+                <button
+                  type="button"
+                  onClick={onClearSkills}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal px-4 py-2 text-xs font-bold text-white hover:bg-teal-dark transition-colors cursor-pointer"
+                >
+                  <span>Clear Skill Filter</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Map Bottom Legend Overlay */}
       <div className="absolute bottom-3 left-3 z-[400] flex flex-wrap items-center gap-3 rounded-2xl border border-line/60 bg-surface/90 px-3.5 py-2 text-[11px] font-medium text-ink shadow-lg backdrop-blur-md">

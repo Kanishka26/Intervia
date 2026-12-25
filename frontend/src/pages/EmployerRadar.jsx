@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Code2,
   Compass,
   Cpu,
   ExternalLink,
@@ -29,7 +30,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { getCandidateDensity, getEmployerJobs, postEmployerJob } from "../api.js";
 import { useAuth } from "../AuthContext.jsx";
@@ -44,6 +45,10 @@ export default function EmployerRadar() {
   const [selectedCity, setSelectedCity] = useState("Bengaluru");
   const [selectedLevel, setSelectedLevel] = useState("all");
   const [selectedRadius, setSelectedRadius] = useState(35);
+  const [selectedSkills, setSelectedSkills] = useState([]);
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false);
+  const [skillQuery, setSkillQuery] = useState("");
+  const skillDropdownRef = useRef(null);
 
   // Data state
   const [densityData, setDensityData] = useState(null);
@@ -67,13 +72,23 @@ export default function EmployerRadar() {
     description: "Looking for a seasoned engineer to build scalable web platforms and collaborate on core architecture.",
   });
 
+  useEffect(() => {
+    function handleOutsideClick(e) {
+      if (skillDropdownRef.current && !skillDropdownRef.current.contains(e.target)) {
+        setSkillMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
   // Fetch candidate density whenever filters change
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError("");
 
-    getCandidateDensity(selectedDomain, selectedCity, selectedLevel, selectedRadius)
+    getCandidateDensity(selectedDomain, selectedCity, selectedLevel, selectedRadius, selectedSkills)
       .then((res) => {
         if (cancelled) return;
         setDensityData(res);
@@ -89,7 +104,7 @@ export default function EmployerRadar() {
     return () => {
       cancelled = true;
     };
-  }, [selectedDomain, selectedCity, selectedLevel, selectedRadius]);
+  }, [selectedDomain, selectedCity, selectedLevel, selectedRadius, selectedSkills]);
 
   // Fetch active company jobs
   useEffect(() => {
@@ -166,6 +181,41 @@ export default function EmployerRadar() {
   const subHubs = densityData?.sub_hubs || [];
   const feeders = densityData?.feeder_institutions || [];
   const samples = densityData?.sample_candidates || [];
+
+  const availableSkills = useMemo(() => {
+    const raw = densityData?.available_skills || domain.skills || [];
+    const seen = new Set();
+    const list = [];
+    for (const s of [...raw, ...selectedSkills]) {
+      const clean = String(s || "").trim();
+      if (!clean || seen.has(clean.toLowerCase())) continue;
+      seen.add(clean.toLowerCase());
+      list.push(clean);
+    }
+    return list;
+  }, [densityData, domain, selectedSkills]);
+
+  const filteredDropdownSkills = useMemo(() => {
+    const q = skillQuery.trim().toLowerCase();
+    if (!q) return availableSkills;
+    return availableSkills.filter((s) => s.toLowerCase().includes(q));
+  }, [availableSkills, skillQuery]);
+
+  function isSkillSelected(skill) {
+    const target = String(skill).toLowerCase();
+    return selectedSkills.some((s) => s.toLowerCase() === target);
+  }
+
+  function toggleSkill(skill) {
+    const clean = String(skill || "").trim();
+    if (!clean) return;
+    const target = clean.toLowerCase();
+    setSelectedSkills((prev) =>
+      prev.some((s) => s.toLowerCase() === target)
+        ? prev.filter((s) => s.toLowerCase() !== target)
+        : [...prev, clean]
+    );
+  }
 
   return (
     <div className="space-y-8 pb-16">
@@ -342,6 +392,167 @@ export default function EmployerRadar() {
         </div>
       </div>
 
+      {/* Map Skill Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 py-3 shadow-xs">
+        <div className="flex flex-wrap items-center gap-2 flex-1">
+          <div className="relative" ref={skillDropdownRef}>
+            <button
+              type="button"
+              onClick={() => setSkillMenuOpen((o) => !o)}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                selectedSkills.length > 0
+                  ? "border-teal/40 bg-teal/10 text-teal"
+                  : "border-line bg-paper/60 text-ink hover:bg-paper"
+              }`}
+            >
+              <Code2 size={14} className="text-teal shrink-0" />
+              <span>
+                {selectedSkills.length > 0
+                  ? `Map Skills (${selectedSkills.length})`
+                  : "Filter Map by Skills"}
+              </span>
+              <ChevronDown
+                size={13}
+                className={`transition-transform ${skillMenuOpen ? "rotate-180" : ""}`}
+              />
+            </button>
+
+            {skillMenuOpen && (
+              <div className="absolute left-0 z-[500] mt-2 w-68 rounded-2xl border border-line bg-surface p-3 shadow-xl space-y-2.5">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (skillQuery.trim() && !isSkillSelected(skillQuery.trim())) {
+                      toggleSkill(skillQuery.trim());
+                      setSkillQuery("");
+                    }
+                  }}
+                  className="flex items-center gap-2 rounded-xl border border-line bg-paper/60 px-2.5 py-1.5"
+                >
+                  <Search size={12} className="text-muted shrink-0" />
+                  <input
+                    type="text"
+                    value={skillQuery}
+                    onChange={(e) => setSkillQuery(e.target.value)}
+                    placeholder="Filter or type any skill..."
+                    className="w-full bg-transparent text-xs text-ink placeholder:text-muted focus:outline-none"
+                    autoFocus
+                  />
+                  {skillQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSkillQuery("")}
+                      className="text-muted hover:text-ink"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </form>
+
+                <div className="max-h-52 overflow-y-auto space-y-1 pr-1">
+                  {filteredDropdownSkills.map((sk) => {
+                    const active = isSkillSelected(sk);
+                    return (
+                      <button
+                        key={sk}
+                        type="button"
+                        onClick={() => toggleSkill(sk)}
+                        className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          active
+                            ? "bg-teal/15 text-teal font-semibold"
+                            : "text-ink hover:bg-paper"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 truncate">
+                          <span
+                            className={`flex h-4 w-4 items-center justify-center rounded border ${
+                              active
+                                ? "border-teal bg-teal text-white"
+                                : "border-line bg-paper"
+                            }`}
+                          >
+                            {active && <Check size={11} />}
+                          </span>
+                          <span className="truncate">{sk}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {skillQuery.trim() &&
+                    !availableSkills.some(
+                      (s) => s.toLowerCase() === skillQuery.trim().toLowerCase()
+                    ) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          toggleSkill(skillQuery.trim());
+                          setSkillQuery("");
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl border border-dashed border-teal/40 bg-teal/5 px-2.5 py-1.5 text-left text-xs font-semibold text-teal hover:bg-teal/10"
+                      >
+                        <Plus size={12} />
+                        <span>Add skill &ldquo;{skillQuery.trim()}&rdquo;</span>
+                      </button>
+                    )}
+                </div>
+
+                {selectedSkills.length > 0 && (
+                  <div className="flex items-center justify-between border-t border-line pt-2 text-[11px]">
+                    <span className="text-muted">Shows matching clusters only</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSkills([])}
+                      className="font-semibold text-teal hover:underline"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {selectedSkills.map((sk) => (
+              <button
+                key={`map-sel-${sk}`}
+                type="button"
+                onClick={() => toggleSkill(sk)}
+                className="inline-flex items-center gap-1 rounded-lg bg-teal px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs hover:bg-teal-dark transition-colors cursor-pointer"
+              >
+                <span>{sk}</span>
+                <X size={11} />
+              </button>
+            ))}
+
+            {availableSkills
+              .filter((sk) => !isSkillSelected(sk))
+              .slice(0, 6)
+              .map((sk) => (
+                <button
+                  key={`map-quick-${sk}`}
+                  type="button"
+                  onClick={() => toggleSkill(sk)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-line bg-paper/60 px-2.5 py-1 text-[11px] font-medium text-ink hover:border-teal/40 hover:text-teal transition-colors cursor-pointer"
+                >
+                  <span>+ {sk}</span>
+                </button>
+              ))}
+          </div>
+        </div>
+
+        {selectedSkills.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setSelectedSkills([])}
+            className="text-xs font-semibold text-teal hover:underline shrink-0 cursor-pointer"
+          >
+            Reset Skill Filter
+          </button>
+        )}
+      </div>
+
       {error && (
         <div className="rounded-2xl border border-danger/30 bg-danger/10 p-4 text-sm text-danger flex items-center gap-2">
           <AlertCircle size={18} className="shrink-0" />
@@ -433,6 +644,8 @@ export default function EmployerRadar() {
           heatmapPoints={densityData?.heatmap_points || []}
           densityMetrics={metrics}
           domainMeta={domain}
+          selectedSkills={selectedSkills}
+          onClearSkills={() => setSelectedSkills([])}
           onPostJobInHub={openPostModalForHub}
         />
       </section>
@@ -480,16 +693,26 @@ export default function EmployerRadar() {
                   </p>
                 )}
 
-                {/* Top Skills */}
+                {/* Top Skills (clickable to filter map) */}
                 <div className="flex flex-wrap gap-1 pt-1">
-                  {(sh.top_skills || []).map((s, sIdx) => (
-                    <span
-                      key={sIdx}
-                      className="rounded-md bg-paper border border-line px-2 py-0.5 text-[10px] font-medium text-muted"
-                    >
-                      {s}
-                    </span>
-                  ))}
+                  {(sh.top_skills || []).map((s, sIdx) => {
+                    const active = isSkillSelected(s);
+                    return (
+                      <button
+                        key={sIdx}
+                        type="button"
+                        onClick={() => toggleSkill(s)}
+                        title={active ? `Remove ${s} filter` : `Filter map by ${s}`}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                          active
+                            ? "border-teal bg-teal/15 text-teal font-semibold"
+                            : "border-line bg-paper text-muted hover:border-teal/40 hover:text-teal"
+                        }`}
+                      >
+                        {s}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -576,8 +799,22 @@ export default function EmployerRadar() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {samples.slice(0, 6).map((c) => (
+          {samples.length === 0 ? (
+            <div className="rounded-2xl border border-line bg-paper/40 p-8 text-center text-xs text-muted space-y-2">
+              <p className="font-semibold text-ink">No sample candidate dossiers match the selected skills.</p>
+              {selectedSkills.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedSkills([])}
+                  className="text-teal font-semibold hover:underline cursor-pointer"
+                >
+                  Clear skill filter
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {samples.slice(0, 6).map((c) => (
               <div
                 key={c.id}
                 className="rounded-2xl border border-line bg-paper/50 p-4 space-y-3 hover:border-teal/30 transition-colors"
@@ -606,14 +843,24 @@ export default function EmployerRadar() {
                 </div>
 
                 <div className="flex flex-wrap gap-1">
-                  {(c.skills || []).map((sk, skIdx) => (
-                    <span
-                      key={skIdx}
-                      className="rounded-md bg-surface px-2 py-0.5 text-[10px] font-medium text-ink border border-line/60"
-                    >
-                      {sk}
-                    </span>
-                  ))}
+                  {(c.skills || []).map((sk, skIdx) => {
+                    const active = isSkillSelected(sk);
+                    return (
+                      <button
+                        key={skIdx}
+                        type="button"
+                        onClick={() => toggleSkill(sk)}
+                        title={active ? `Remove ${sk} filter` : `Filter map by ${sk}`}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                          active
+                            ? "border-teal bg-teal/15 text-teal font-semibold"
+                            : "border-line/60 bg-surface text-ink hover:border-teal/40 hover:text-teal"
+                        }`}
+                      >
+                        {sk}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div className="flex items-center justify-between pt-1 border-t border-line/60 text-[11px]">
@@ -630,8 +877,9 @@ export default function EmployerRadar() {
                   </Link>
                 </div>
               </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
       </div>
 

@@ -676,11 +676,12 @@ def candidate_density_endpoint(
     city: str | None = "Bengaluru",
     level: str = "all",
     radius_km: int = 35,
+    skills: str | None = None,
     user: dict = Depends(require_employer),
 ):
     """Returns spatial candidate density, talent pool metrics, and KDE heatmap data."""
     from .candidate_density import get_candidate_density
-    return get_candidate_density(domain=domain, city=city, level=level, radius_km=radius_km)
+    return get_candidate_density(domain=domain, city=city, level=level, radius_km=radius_km, skills=skills)
 
 
 @app.get("/api/employer/jobs")

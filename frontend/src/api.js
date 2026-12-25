@@ -103,12 +103,14 @@ export const getCandidateDossier = (sid) => request(`/api/employer/candidates/${
 
 export const postEmployerJob = (job) => request("/api/employer/jobs", json(job));
 
-export const getCandidateDensity = (domain = "fullstack", city = "Bengaluru", level = "all", radius = 35) => {
+export const getCandidateDensity = (domain = "fullstack", city = "Bengaluru", level = "all", radius = 35, skills = []) => {
   const params = [];
   if (domain) params.push(`domain=${encodeURIComponent(domain)}`);
   if (city) params.push(`city=${encodeURIComponent(city)}`);
   if (level) params.push(`level=${encodeURIComponent(level)}`);
   if (radius !== undefined) params.push(`radius_km=${encodeURIComponent(radius)}`);
+  const skillStr = Array.isArray(skills) ? skills.filter(Boolean).join(",") : String(skills || "");
+  if (skillStr) params.push(`skills=${encodeURIComponent(skillStr)}`);
   const qs = params.length ? `?${params.join("&")}` : "";
   return request(`/api/employer/candidate-density${qs}`);
 };

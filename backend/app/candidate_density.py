@@ -328,19 +328,60 @@ CITY_TALENT_HUBS = [
 
 CITY_MAP = {c["city"]: c for c in CITY_TALENT_HUBS}
 
+SKILL_ALIASES = {
+    "js": "javascript",
+    "ts": "typescript",
+    "reactjs": "react",
+    "react.js": "react",
+    "nodejs": "node.js",
+    "node": "node.js",
+    "postgres": "postgresql",
+    "k8s": "kubernetes",
+    "py": "python",
+    "ai": "llms",
+    "ml": "machine learning",
+}
+
+HUB_EXTRA_SKILLS = [
+    "Docker", "PostgreSQL", "AWS", "Kubernetes", "Redis", "TypeScript",
+    "Python", "React", "FastAPI", "Kafka", "CI/CD", "Terraform",
+]
+
+
+def _normalize_skill(skill: str) -> str:
+    s = str(skill or "").strip().lower()
+    return SKILL_ALIASES.get(s, s)
+
+
+def _skills_match(candidate_skills: list[str], required_skills: list[str]) -> bool:
+    if not required_skills:
+        return True
+    cand_norm = {_normalize_skill(s) for s in candidate_skills if s}
+    for req in required_skills:
+        rn = _normalize_skill(req)
+        if not rn:
+            continue
+        if rn not in cand_norm and not any(rn in cs or cs in rn for cs in cand_norm):
+            return False
+    return True
+
 
 def get_candidate_density(
     domain: str = "fullstack",
     city: str | None = "Bengaluru",
     level: str = "all",
     radius_km: int = 35,
+    skills: str | None = None,
 ) -> dict[str, Any]:
     """
     Computes spatial candidate density, talent pool distribution,
     corridor clusters, feeder networks, and KDE heatmap coordinates for recruiters.
+    Supports optional comma-separated `skills` filtering.
     """
     domain_key = domain.lower() if domain in DOMAIN_MAP else "fullstack"
     d_meta = DOMAIN_MAP[domain_key]
+
+    req_skills = [s.strip() for s in (skills or "").split(",") if s.strip()]
 
     selected_city_data = CITY_MAP.get(city) if city and city in CITY_MAP else None
     
@@ -369,27 +410,45 @@ def get_candidate_density(
     # Sub-hub level distribution
     sub_hubs_output = []
     heatmap_points = []
+    available_skills_set: dict[str, None] = {s: None for s in d_meta["skills"]}
     
     # Random seed based on domain and city for stable reproducible data
     rnd = random.Random(hash(f"{domain_key}_{city}_{level}"))
 
     if selected_city_data:
         sub_hubs = selected_city_data["sub_hubs"]
-        for sh in sub_hubs:
+        for sh_idx, sh in enumerate(sub_hubs):
             dist_to_center = haversine_km(city_center["lat"], city_center["lng"], sh["lat"], sh["lng"])
             
             # Check if within radius filter (or if radius is 0 / unbounded)
             in_radius = radius_km <= 0 or dist_to_center <= radius_km
-            
+
+            # Build distinct per-hub skill composition so skill filters differentiate hubs
+            core_skills = d_meta["skills"][:3]
+            rotated_domain = d_meta["skills"][3:]
+            picked_domain = [
+                rotated_domain[(sh_idx + off) % len(rotated_domain)]
+                for off in range(min(2, len(rotated_domain)))
+            ] if rotated_domain else []
+            extra_picks = [
+                HUB_EXTRA_SKILLS[(sh_idx * 3 + off) % len(HUB_EXTRA_SKILLS)]
+                for off in range(2)
+            ]
+            sh_skills = list(dict.fromkeys(core_skills + picked_domain + extra_picks))
+            for sk in sh_skills:
+                available_skills_set.setdefault(sk, None)
+
             hub_count = int(adjusted_pool * sh["share"])
             hub_score = round(d_meta["avg_benchmark"] + rnd.uniform(-0.15, 0.15), 2)
             hub_score = max(3.8, min(4.9, hub_score))
             verified_pct = round(d_meta["verified_rate"] + rnd.uniform(-3.0, 4.0), 1)
 
-            # Sample top skills emphasizing domain stack
-            domain_skills = d_meta["skills"]
-            sh_skills = domain_skills[:4] + [rnd.choice(["Docker", "PostgreSQL", "AWS", "Git", "REST APIs"])]
-            sh_skills = list(dict.fromkeys(sh_skills))
+            if req_skills:
+                if not _skills_match(sh_skills, req_skills):
+                    continue
+                # Scale density realistically by specificity of skill filter
+                specificity = max(0.16, (0.68 ** len(req_skills)) * rnd.uniform(0.75, 0.98))
+                hub_count = max(12, int(hub_count * specificity))
 
             sub_hubs_output.append({
                 "name": sh["name"],
@@ -408,7 +467,7 @@ def get_candidate_density(
             })
 
             # Generate fine-grained 2D KDE points around this sub-hub for the heatmap layer
-            n_points = max(8, int(hub_count / 30))
+            n_points = max(6, int(hub_count / 30))
             for _ in range(n_points):
                 # Small jitter (~0.8 to 2.5 km Gaussian dispersion around the tech park)
                 j_lat = sh["lat"] + rnd.gauss(0, 0.012)
@@ -418,8 +477,20 @@ def get_candidate_density(
 
     else:
         # Nationwide aggregation across all hubs
-        for c in CITY_TALENT_HUBS:
+        for c_idx, c in enumerate(CITY_TALENT_HUBS):
             c_pool = int(adjusted_pool * c["base_share"])
+            city_skills = list(dict.fromkeys(
+                d_meta["skills"][:5] + [HUB_EXTRA_SKILLS[(c_idx * 2 + i) % len(HUB_EXTRA_SKILLS)] for i in range(2)]
+            ))
+            for sk in city_skills:
+                available_skills_set.setdefault(sk, None)
+
+            if req_skills:
+                if not _skills_match(city_skills, req_skills):
+                    continue
+                specificity = max(0.18, (0.68 ** len(req_skills)) * rnd.uniform(0.75, 0.98))
+                c_pool = max(25, int(c_pool * specificity))
+
             sub_hubs_output.append({
                 "name": f"{c['city']} Metro Hub",
                 "lat": c["center"]["lat"],
@@ -433,7 +504,7 @@ def get_candidate_density(
                 "prominent_employers": [sh["name"].split()[0] for sh in c["sub_hubs"][:3]],
                 "avg_benchmark_score": d_meta["avg_benchmark"],
                 "verified_pct": d_meta["verified_rate"],
-                "top_skills": d_meta["skills"][:5],
+                "top_skills": city_skills,
             })
             for sh in c["sub_hubs"]:
                 for _ in range(6):
@@ -452,22 +523,41 @@ def get_candidate_density(
     active_seekers = int(in_radius_total * 0.72)
     verified_total = int(in_radius_total * (d_meta["verified_rate"] / 100.0))
 
-    # Anonymized Candidate Samples matching this domain in this area
+    # Anonymized Candidate Samples matching this domain and skill filter in this area
     SAMPLE_NAMES = [
-        ("Aarav S.", "fresher", 4.7, 8.4, ["React", "TypeScript", "Node.js", "PostgreSQL"]),
-        ("Priya N.", "mid", 4.8, 12.1, ["Python", "FastAPI", "Docker", "Redis", "Kafka"]),
-        ("Rohan M.", "senior", 4.6, 6.5, ["Go", "Kubernetes", "AWS", "Microservices", "PostgreSQL"]),
-        ("Ananya V.", "mid", 4.5, 14.8, ["PyTorch", "LLMs", "LangChain", "Python", "RAG"]),
-        ("Dev K.", "fresher", 4.4, 9.2, ["React", "Next.js", "Tailwind CSS", "TypeScript"]),
-        ("Neha P.", "mid", 4.7, 18.0, ["AWS", "Terraform", "Docker", "CI/CD", "Linux"]),
-        ("Siddharth R.", "senior", 4.9, 11.3, ["Distributed Systems", "Python", "Kafka", "PostgreSQL"]),
-        ("Kavya B.", "fresher", 4.6, 7.0, ["Python", "Machine Learning", "SQL", "Scikit-Learn"]),
+        ("Aarav S.", "fresher", 4.7, 8.4, ["React", "TypeScript", "Node.js", "PostgreSQL", "Tailwind CSS"]),
+        ("Priya N.", "mid", 4.8, 12.1, ["Python", "FastAPI", "Docker", "Redis", "Kafka", "PostgreSQL"]),
+        ("Rohan M.", "senior", 4.6, 6.5, ["Go", "Kubernetes", "AWS", "PostgreSQL", "Docker", "Terraform"]),
+        ("Ananya V.", "mid", 4.5, 14.8, ["PyTorch", "LLMs", "LangChain", "Python", "RAG", "Vector DBs"]),
+        ("Dev K.", "fresher", 4.4, 9.2, ["React", "Next.js", "Tailwind CSS", "TypeScript", "Web Vitals"]),
+        ("Neha P.", "mid", 4.7, 18.0, ["AWS", "Terraform", "Docker", "CI/CD", "Linux", "Kubernetes"]),
+        ("Siddharth R.", "senior", 4.9, 11.3, ["Python", "FastAPI", "Kafka", "PostgreSQL", "Redis", "Docker"]),
+        ("Kavya B.", "fresher", 4.6, 7.0, ["Python", "SQL", "Airflow", "Apache Spark", "Snowflake"]),
+        ("Vikram T.", "mid", 4.6, 15.4, ["React Native", "Flutter", "TypeScript", "Swift", "Kotlin"]),
+        ("Meera J.", "senior", 4.8, 9.8, ["Network Security", "IAM", "OWASP", "Zero Trust", "Cryptography", "AWS"]),
+        ("Arjun D.", "mid", 4.5, 13.6, ["React", "Node.js", "Python", "PostgreSQL", "Docker", "AWS"]),
+        ("Ishita K.", "fresher", 4.7, 10.2, ["Python", "PyTorch", "Hugging Face", "Transformers", "LLMs", "FastAPI"]),
     ]
     
     sample_candidates = []
-    for idx, (name, cand_level, score, dist, skills) in enumerate(SAMPLE_NAMES):
+    for idx, (name, cand_level, score, dist, skills_list) in enumerate(SAMPLE_NAMES):
         if level != "all" and cand_level != level:
             continue
+        domain_overlap = [s for s in skills_list if s in d_meta["skills"]]
+        if not domain_overlap and req_skills:
+            # Allow matching cross-domain skills directly when a skill filter is active
+            cand_skills = list(skills_list)
+        elif not domain_overlap:
+            continue
+        else:
+            cand_skills = list(dict.fromkeys(domain_overlap + skills_list[:3]))
+
+        for sk in cand_skills:
+            available_skills_set.setdefault(sk, None)
+
+        if req_skills and not _skills_match(cand_skills, req_skills):
+            continue
+
         sample_candidates.append({
             "id": f"cand-{domain_key}-{idx+1}",
             "name": name,
@@ -477,7 +567,7 @@ def get_candidate_density(
             "distance_km": dist,
             "commute_zone": "≤ 15 km (Express Metro)" if dist <= 15 else "≤ 35 km (Daily Commute)",
             "anchored": True,
-            "skills": [s for s in skills if s in d_meta["skills"]] + [d_meta["skills"][0]],
+            "skills": cand_skills,
             "top_strength": "High technical depth in core architecture and state synchronization" if cand_level != "fresher" else "Clean problem decomposition & sound CS fundamentals",
             "available_status": "Actively Reviewing Opportunities",
         })
@@ -499,6 +589,8 @@ def get_candidate_density(
             {"name": c["city"], "region": c["region"], "corridor": c["corridor"], "center": c["center"]}
             for c in CITY_TALENT_HUBS
         ],
+        "available_skills": list(available_skills_set.keys()),
+        "active_skills": req_skills,
         "density_metrics": {
             "total_in_radius": in_radius_total,
             "active_seekers": active_seekers,
@@ -507,6 +599,7 @@ def get_candidate_density(
             "avg_benchmark_score": d_meta["avg_benchmark"],
             "radius_km": radius_km,
             "experience_filter": level,
+            "skills_filter": req_skills,
             "commute_breakdown": {
                 "metro_35km_pct": commute_35km_pct,
                 "satellite_85km_pct": commute_85km_pct,
